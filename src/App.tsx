@@ -8,9 +8,31 @@ interface TravelRecord {
   areaName: string,
   placeName: string,
   recommendation: string,
+  image: string   // 写真データを保存する
   lat: number,    // 緯度
   lng: number,    // 経度
 }
+
+const INITIAL_DUMMY_DATA: TravelRecord[] = [
+  { id: '1', 
+    areaName: '東京都', 
+    placeName: '東京タワー', 
+    recommendation: '近くのクレープ屋さんが絶品！', 
+    // image: 'https://unsplash.com',
+    image: 'https://images.unsplash.com/photo-1777824199698-358ec0ccfbc3?w=500&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D',
+    lat: 35.6586, 
+    lng: 139.7454 
+  },
+  { id: '2', 
+    areaName: '東京都', 
+    placeName: '浅草寺', 
+    recommendation: '仲見世通りの出来立て人形焼がおいしい', 
+    // image: 'https://unsplash.com',
+    image: 'https://images.unsplash.com/photo-1763774978899-74480eee6ff9?w=500&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D',
+    lat: 35.7134032, 
+    lng: 139.7955265 
+  },
+];
 
 function App() {
   // 地図を入れるための空の「器（箱）」を予約
@@ -26,28 +48,67 @@ function App() {
   const [areaName, setAreaName] = useState('')
   const [placeName, setPlaceName] = useState('');
   const [recommendation, setRecommendation] = useState('');
+  const [image, setImage] = useState('');
+
+  // 起動時の初期フラグ
+  const [isLoaded, setIsLoaded] = useState(false);
   
-  // 🗂️ 画面下部に並べる「仮の旅の記録リスト（ダミーデータ）」
-  const [records, setRecords] = useState<TravelRecord[]>([
-    { id: '1', areaName: '東京都', placeName: '東京タワー', recommendation: '近くのクレープ屋さんが絶品！', lat: 35.6586, lng: 139.7454 },
-    { id: '2', areaName: '東京都', placeName: '浅草寺', recommendation: '仲見世通りの出来立て人形焼がおいしい', lat: 35.7418, lng: 139.7967 },
-  ]);
+  // 🗂️ 初期値としてローカルストレージからデータを取得する関数を渡します
+  const [records, setRecords] = useState<TravelRecord[]>(() => {
+    const savedData = localStorage.getItem('travel_records');
+    if (savedData) {
+      try {
+        return JSON.parse(savedData);
+      } catch(e) {
+        console.log('ローカルストレージのデータ解析に失敗しました。', e);
+        return INITIAL_DUMMY_DATA;
+      }
+    }
+    return INITIAL_DUMMY_DATA;
+  });
 
   // 共通：地図にピンを１本立てる関数
   const addMarkerToMap = (map: maplibregl.Map, record: TravelRecord) => {
     // 既に同じIDのピンがあれば重ねて作らないようにスキップ
     if (markersRef.current[record.id]) return;
 
+    // ピンをクリックした時のポップアップの中に<img>タグを設定
+    const popupHTML = `
+      <div style="padding: 4px; max-width: 200px;">
+        <img src="${record.image}" style="width: 100%; height: 100px; object-fit: cover; border-radius: 4px; margin-bottom: 8px;" alt="${record.placeName}" />
+        <h4 style="margin: 0 0 4px 0; color: #111827;">✈️ [${record.areaName}] ${record.placeName}</h4>
+        <p style="margin: 0; color: #4b5563; font-size: 12px;">${record.recommendation}</p>
+      </div>
+    `;
+
     // 本物のピン（マーカー）を作成
     const marker = new maplibregl.Marker()
       .setLngLat([record.lng, record.lat])    // [経度、緯度]の順番
-      .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(`<h4>✈️ [${record.areaName}] 📍 ${record.placeName}</h4><p>${record.recommendation}</p>`))
+      .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(popupHTML))
       .addTo(map);
     
     // 管理リストに保存
     markersRef.current[record.id] = marker;
   };
 
+  // ローカルストレージへ保存する命令
+  useEffect(() => {
+    if (!isLoaded) {
+      setIsLoaded(true);
+      return;   // 最初の１回目は上書き保存をスキップして読み込みを優先する
+    }
+    localStorage.setItem('travel_records', JSON.stringify(records));
+
+    if (mapRef.current) {
+      records.forEach(record => {
+        if (mapRef.current) {
+          addMarkerToMap(mapRef.current, record);
+        }
+      });
+    }
+  }, [records]);
+
+  // 地図の初期描画用（最初の１回だけ実行）
   useEffect(() => {
     if (!mapContainer.current) return;
 
@@ -58,7 +119,11 @@ function App() {
         sources: {
           gsi: {
             type: 'raster',
-            tiles: ['https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png'],
+            tiles: ['https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png'],        // 標準
+            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/blank/{z}/{x}/{y}.png'],   // 白地図
+            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'],    // 淡色地図　標準モデルより表示が簡素化されている
+            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'], //写真 文字の無い最新の衛星画像（拡張子がこれだけ.jpgなので注意）
+            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/relief/{z}/{x}/{y}.png'],    // 色別標高図（高低差で色分けされた地図）
             tileSize: 256,
             attribution: '地理院タイル',
           },
@@ -103,11 +168,27 @@ function App() {
     };
   }, []);
 
-  // 💾 保存ボタンを押した時の処理（Nominatim APIとの通信）
+  // 画像ファイルが選択された時に、ブラウザ用URLに変換する処理
+  const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+
+    const reader = new FileReader();
+    reader.onloadend = () => {
+      // 変換された画像URL（Base64形式）をStateに保存
+      setImage(reader.result as string);
+    };
+    reader.readAsDataURL(file);
+  };
+
+  // 💾 保存ボタンを押した時の処理（保存とNominatim APIとの通信）
   const handleSave = async (e: React.SubmitEvent) => {
     e.preventDefault();
     // もし入力欄が空っぽなら処理を中止
     if(!areaName.trim() || !placeName.trim() || !recommendation.trim()) return;
+
+    // 写真が選択されていない場合は、仮のサンプル画像を代わりに設定
+    const finalImage = image || 'https://unsplash.com';
 
     try {
       // 検索キーワードを作成（都道府県名 + 観光地名）
@@ -125,6 +206,9 @@ function App() {
         return;
       }
 
+      // For Debug
+      // console.log(data);
+
       // 見つかったデータから緯度と経度を数字として取得
       const lat = parseFloat(data[0].lat);  // 緯度(latitude)
       const lng = parseFloat(data[0].lon);  // 経度(longitude)
@@ -135,6 +219,7 @@ function App() {
         areaName: areaName,
         placeName: placeName,
         recommendation: recommendation,
+        image: finalImage,
         lat: lat,
         lng: lng,
       }; 
@@ -156,6 +241,7 @@ function App() {
       setAreaName('');
       setPlaceName('');
       setRecommendation('');
+      setImage('');
 
     } catch (error) {
       console.error(error);
@@ -181,7 +267,7 @@ function App() {
     <div style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh', margin: 0, padding: 0, overflowY: 'auto', backgroundColor: '#f3f4f6' }}>
       
       {/* 🗺️ 地図エリア：画面上部に高さをしっかり固定（例: 400px）して配置 */}
-      <div style={{ width: '100%', height: '550px', position: 'relative', flexShrink: 0, boxShadow:'0 2px 4px rgba(0,0,0,0.1)' }}>
+      <div style={{ width: '100%', height: '550px', position: 'relative', flexShrink: 0, boxShadow:'0 2px 8px rgba(0,0,0,0.15)' }}>
         <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
       </div>
 
@@ -195,28 +281,39 @@ function App() {
           </h3>
           <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
+              {/* 都道府県名 */}
               <div style={{ flex: '1', minWidth: '150px' }}>
                 <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>都道府県名</label>
                 <input type="text" value={areaName} onChange={(e) => setAreaName(e.target.value)} placeholder="例: 東京都、北海道" style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '1rem', boxSizing: 'border-box' }} required/>
               </div>
               
-              <div style={{ flex: '1', minWidth: '250px' }}>
+              {/* 観光地名 */}
+              <div style={{ flex: '2', minWidth: '200px' }}>
                 <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>旅行先・観光地名</label>
                 <input type="text" value={placeName} onChange={(e) => setPlaceName(e.target.value)} placeholder="例: 東京タワー、金閣寺" style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '1rem', boxSizing: 'border-box' }} required />
               </div>
               
-              <div style={{ flex: '2', minWidth: '300px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>現地のおすすめ（食事先や感想など）</label>
-                <input type="text" value={recommendation} onChange={(e) => setRecommendation(e.target.value)} placeholder="例: 近くのクレープ屋さんが美味しい！" style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '1rem', boxSizing: 'border-box' }} required />
+              {/* 写真 */}
+              <div style={{ flex: '2', minWidth: '200px' }}>
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>旅先の写真</label>
+                <input type="file" accept="image/*" onChange={handleImageChange} style={{ width: '100%', fontSize: '0.875rem', color: '#4b5563', boxSizing: 'border-box' }} />
               </div>
+                        
             </div>
+            
+            {/* おすすめ */}
+            <div style={{ width: '100%' }}>
+              <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>現地のおすすめ（食事先や感想など）</label>
+              <input type="text" value={recommendation} onChange={(e) => setRecommendation(e.target.value)} placeholder="例: 近くのクレープ屋さんが美味しい！" style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '1rem', boxSizing: 'border-box' }} required />
+            </div>
+
             <button type="submit" style={{ alignSelf: 'flex-end', backgroundColor: '#2563eb', color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer', transition: 'background-color 0.2s', boxShadow: '0 2px 4px rgba(37,99,235,0.2)' }}>
               旅の記録を保存
             </button>
           </form>
         </div>
         
-        {/* 🗺️ 旅の記録リスト（カード一覧表示） */}
+        {/* 🗺️ 旅の記録リスト（写真付きカード一覧表示） */}
         <div style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #e5e7eb' }}>
           <h3 style={{ margin: '0 0 16px 0', color: '#1f2937', fontSize: '1.25rem' }}>
             🗺️ あなたの旅の思い出
@@ -224,16 +321,28 @@ function App() {
           {/* グリッドレイアウトでカードを横並びに配置（画面幅に合わせて自動調整） */}
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '20px' }}>
             {records.map((record) => (
-              <div key={record.id} onClick={() => handleCardClick(record)} style={{ backgroundColor: '#f9fafb', padding: '20px', borderRadius: '10px', border: '1px solid #e5e7eb', transition: 'transform 0.2s', cursor: 'pointer' }}>
-                <span style={{ fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#e0f2fe', color: '#0369a1', padding: '4px 8px', borderRadius: '4px', marginBottom: '8px', display: 'inline-block' }}>
+              <div key={record.id} onClick={() => handleCardClick(record)} style={{ backgroundColor: '#f9fafb', borderRadius: '12px', border: '1px solid #e5e7eb', transition: 'transform 0.2s', cursor: 'pointer', overflow: 'hidden', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+                {/* カードの上半分に写真を表示 */}
+                <div style={{ width: '100%', height: '160px', overflow: 'hidden', position: 'relative' }}>
+                  <img src={record.image} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt={record.placeName} />
+                  <span style={{ position: 'absolute', top: '12px', left: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#256eb', color: '#ffffff', padding: '4px 8px', borderRadius: '4px',  }}>
+                    {record.areaName}
+                  </span>
+                </div>
+                
+                {/* <span style={{ fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#e0f2fe', color: '#0369a1', padding: '4px 8px', borderRadius: '4px', marginBottom: '8px', display: 'inline-block' }}>
                   {record.areaName}
-                </span>
-                <h4 style={{ margin: '0 0 8px 0', color: '#111827', fontSize: '1.125rem' }}>
-                  📍 {record.placeName}   {/*📍 ✈️ 🧳 🌐 📌 🗺️ 🗼 📷 🎨 ✨*/}
-                </h4>
-                <p style={{ margin: 0, color: '#4b5563', fontSize: '0.925rem', lineHeight: '1.5' }}>
-                  {record.recommendation}
-                </p>
+                </span> */}
+
+                {/* カードの下半分に文字情報を表示 */}
+                <div style={{ padding: '16px' }}>
+                  <h4 style={{ margin: '0 0 8px 0', color: '#111827', fontSize: '1.125rem' }}>
+                    📍 {record.placeName}   {/*📍 ✈️ 🧳 🌐 📌 🗺️ 🗼 📷 🎨 ✨*/}
+                  </h4>
+                  <p style={{ margin: 0, color: '#4b5563', fontSize: '0.9rem', lineHeight: '1.5' }}>
+                    {record.recommendation}
+                  </p>
+                </div>
               </div>
             ))}
           </div>
