@@ -49,6 +49,10 @@ function App() {
   const [placeName, setPlaceName] = useState('');
   const [recommendation, setRecommendation] = useState('');
   const [image, setImage] = useState('');
+  const [fileInputKey, setFileInputKey] = useState(0);    // ファイル選択欄をクリアにするためのカウンター
+
+  // 現在編集中のレコードIDを管理するState(nullの時は新規登録モード)
+  const [editId, setEditId] = useState<string | null>(null); 
 
   // 起動時の初期フラグ
   const [isLoaded, setIsLoaded] = useState(false);
@@ -187,9 +191,6 @@ function App() {
     // もし入力欄が空っぽなら処理を中止
     if(!areaName.trim() || !placeName.trim() || !recommendation.trim()) return;
 
-    // 写真が選択されていない場合は、仮のサンプル画像を代わりに設定
-    const finalImage = image || 'https://unsplash.com';
-
     try {
       // 検索キーワードを作成（都道府県名 + 観光地名）
       const searchKeyword = `${areaName} ${placeName}`;
@@ -206,32 +207,62 @@ function App() {
         return;
       }
 
-      // For Debug
-      // console.log(data);
-
       // 見つかったデータから緯度と経度を数字として取得
       const lat = parseFloat(data[0].lat);  // 緯度(latitude)
       const lng = parseFloat(data[0].lon);  // 経度(longitude)
 
-      // 新しい旅の記録データを作成
-      const newRecord: TravelRecord = {
-        id: crypto.randomUUID(),
-        areaName: areaName,
-        placeName: placeName,
-        recommendation: recommendation,
-        image: finalImage,
-        lat: lat,
-        lng: lng,
-      }; 
+      // 【編集モードの時：Updateの処理】
+      if (editId) {
+        // 既存のデータをマップ関数で探し、該当のIDだけ書き換えた新しい配列を作る
+        const updatedRecords = records.map(rec => {
+          if (rec.id === editId) {
+            // 地図上の古いピンの吹き出しの中身などを反映し直すため、一旦古いピンを削除
+            markersRef.current[editId]?.remove();
+            delete markersRef.current[editId];
 
-      // 今あるリスト(records)に新しいデータを追加する
-      setRecords([...records, newRecord]);
+            return {
+              ...rec,
+              areaName: areaName,
+              placeName: placeName,
+              recommendation: recommendation,
+              image: image || rec.image,      // 新しい画像がなければ元の画像をキープ
+              lat: lat,
+              lng: lng
+            };
+          }
+          return rec;
+        });
+
+        setRecords(updatedRecords);
+        setEditId(null);    // 編集が終わったのでモードを通常リセット
+      } else {
+        // 【新規登録モード: Createの処理】
+
+        // 写真が選択されていない場合は、仮のサンプル画像を代わりに設定
+        const finalImage = image || 'https://unsplash.com';
+
+        // 新しい旅の記録データを作成
+        const newRecord: TravelRecord = {
+          id: crypto.randomUUID(),
+          areaName: areaName,
+          placeName: placeName,
+          recommendation: recommendation,
+          image: finalImage,
+          lat: lat,
+          lng: lng,
+        }; 
+        // 今あるリスト(records)に新しいデータを追加する
+        setRecords([...records, newRecord]);
+      }
 
       // 地図に新しいピンを立てて、その場所へカメラをスムーズに移動させる
       if (mapRef.current) {
-        addMarkerToMap(mapRef.current, newRecord);
+        // 編集後の最新データオブジェクトを取得(新規か更新かに関わらずカメラ移動用)
+        const targetLng = lng;
+        const targetLat = lat;
+
         mapRef.current.flyTo({
-          center: [lng, lat],
+          center: [targetLng, targetLat],
           zoom: 12,
           essential: true
         });
@@ -242,11 +273,32 @@ function App() {
       setPlaceName('');
       setRecommendation('');
       setImage('');
+      setFileInputKey(prev => prev + 1);
 
     } catch (error) {
       console.error(error);
       alert('場所の検索中に通信エラーが発生しました。');
     }
+  };
+
+  // カードの「編集」ボタンが押された時の処理
+  const startEdit = (e: React.MouseEvent, record: TravelRecord) => {
+    e.stopPropagation();    // カード全体のクリックイベント（地図移動）が発動するのを防ぐ
+    setEditId(record.id);
+    setAreaName(record.areaName);
+    setPlaceName(record.placeName);
+    setRecommendation(record.recommendation);
+    setImage('');     // 画像はフォーム上では一旦空欄（変更したい時だけ上書き）にする
+    window.scrollTo({ top: 0, behavior: 'smooth' });      // 画面の一番上（フォームがある場所）へスムーズにスクロールさせる
+  };
+
+  // 編集を途中でやめる処理
+  const cancelEdit = () => {
+    setEditId(null);
+    setAreaName('');
+    setPlaceName('');
+    setRecommendation('');
+    setImage('');
   };
 
   // 🗺️ 下部のカードをクリックしたときに、そのピンの場所へ地図をジャンプさせる処理
@@ -264,7 +316,7 @@ function App() {
 
   return (
     // 画面全体を縦並び（フレックスボックス）のコンテナにします
-    <div style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh', margin: 0, padding: 0, overflowY: 'auto', backgroundColor: '#f3f4f6' }}>
+    <div style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh', margin: 0, padding: 0, boxSizing: 'border-box', position: 'fixed',top: 0, left: 0, overflowY: 'auto', backgroundColor: '#f3f4f6' }}>
       
       {/* 🗺️ 地図エリア：画面上部に高さをしっかり固定（例: 400px）して配置 */}
       <div style={{ width: '100%', height: '550px', position: 'relative', flexShrink: 0, boxShadow:'0 2px 8px rgba(0,0,0,0.15)' }}>
@@ -275,9 +327,9 @@ function App() {
       <div style={{ maxWidth: '1200px', width: '100%', margin: '0 auto', padding: '24px', boxSizing: 'border-box' }}>
 
         {/* 📥 入力フォームのカード */}
-        <div style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '12px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)', marginBottom: '32px' }}>
+        <div style={{ backgroundColor: editId ? '#eff6ff' : '#ffffff', padding: '24px', borderRadius: '12px', boxShadow: '0 4px 6px -1px rgba(0,0,0,0.1)', marginBottom: '32px', border: editId ? '2px solid #3b82f6' : '2px solid transparent', transition: 'all 0.3s' }}>
           <h3 style={{ margin: '0 0 16px 0', color: '#1f2937', fontSize: '1.25rem' }}>
-            📝 新しい旅先を記録する
+            { editId ? '旅の記録を編集する' : '📝 新しい旅先を写真と一緒に記録する'}
           </h3>
           <form onSubmit={handleSave} style={{ display: 'flex', flexDirection: 'column', gap: '16px' }}>
             <div style={{ display: 'flex', gap: '16px', flexWrap: 'wrap' }}>
@@ -295,8 +347,8 @@ function App() {
               
               {/* 写真 */}
               <div style={{ flex: '2', minWidth: '200px' }}>
-                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>旅先の写真</label>
-                <input type="file" accept="image/*" onChange={handleImageChange} style={{ width: '100%', fontSize: '0.875rem', color: '#4b5563', boxSizing: 'border-box' }} />
+                <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>旅先の写真 {editId && '(変更時のみ選択)'}</label>
+                <input type="file" key={fileInputKey} accept="image/*" onChange={handleImageChange} style={{ width: '100%', fontSize: '0.875rem', color: '#4b5563', boxSizing: 'border-box' }} />
               </div>
                         
             </div>
@@ -306,10 +358,18 @@ function App() {
               <label style={{ display: 'block', marginBottom: '6px', fontSize: '0.875rem', fontWeight: '600', color: '#4b5563' }}>現地のおすすめ（食事先や感想など）</label>
               <input type="text" value={recommendation} onChange={(e) => setRecommendation(e.target.value)} placeholder="例: 近くのクレープ屋さんが美味しい！" style={{ width: '100%', padding: '10px 12px', borderRadius: '6px', border: '1px solid #d1d5db', fontSize: '1rem', boxSizing: 'border-box' }} required />
             </div>
-
-            <button type="submit" style={{ alignSelf: 'flex-end', backgroundColor: '#2563eb', color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer', transition: 'background-color 0.2s', boxShadow: '0 2px 4px rgba(37,99,235,0.2)' }}>
-              旅の記録を保存
-            </button>
+            
+            {/* 編集モード中のみ、キャンセルボタンを横に並べて表示する */}
+            <div style={{ display: 'flex', gap: '12px', alignSelf: 'flex-end' }}>
+              {editId && (
+                <button type='button' onClick={cancelEdit} style={{ backgroundColor: '#9ca3af', color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer' }}>
+                  キャンセル
+                </button>
+              )}
+              <button type="submit" style={{ backgroundColor: editId ? '#10b981' : '#2563eb', color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer' }}>
+                {editId ? '📝 変更を更新する' : '旅の記録を保存'}
+              </button>
+            </div>
           </form>
         </div>
         
@@ -325,15 +385,13 @@ function App() {
                 {/* カードの上半分に写真を表示 */}
                 <div style={{ width: '100%', height: '160px', overflow: 'hidden', position: 'relative' }}>
                   <img src={record.image} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt={record.placeName} />
-                  <span style={{ position: 'absolute', top: '12px', left: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#256eb', color: '#ffffff', padding: '4px 8px', borderRadius: '4px',  }}>
+                  <span style={{ position: 'absolute', top: '12px', left: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#2563eb', color: '#ffffff', padding: '4px 8px', borderRadius: '4px',  }}>
                     {record.areaName}
                   </span>
+                  <button onClick={(e) => startEdit(e, record) } style={{ position: 'absolute', top: '12px', right: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#ffffff', color: '#374151', padding: '4px 10px', borderRadius: '4px', border: '1px solid #d1d5db', cursor: 'pointer', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
+                    編集
+                  </button>
                 </div>
-                
-                {/* <span style={{ fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#e0f2fe', color: '#0369a1', padding: '4px 8px', borderRadius: '4px', marginBottom: '8px', display: 'inline-block' }}>
-                  {record.areaName}
-                </span> */}
-
                 {/* カードの下半分に文字情報を表示 */}
                 <div style={{ padding: '16px' }}>
                   <h4 style={{ margin: '0 0 8px 0', color: '#111827', fontSize: '1.125rem' }}>
