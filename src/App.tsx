@@ -95,7 +95,7 @@ function App() {
     markersRef.current[record.id] = marker;
   };
 
-  // ローカルストレージへ保存する命令
+  // データの変更を監視し、自動でローカルストレージへ保存する命令
   useEffect(() => {
     if (!isLoaded) {
       setIsLoaded(true);
@@ -301,6 +301,28 @@ function App() {
     setImage('');
   };
 
+  // カードの「削除」ボタンが押された時の処理
+  const handleDelete = (e: React.MouseEvent, id: string) => {
+    e.stopPropagation();
+
+    if (!window.confirm('この旅の記録を削除してもいいですか？')) return;
+
+    // 1. 地図から本物のピンを消去して、管理リストからも消去
+    if (markersRef.current[id]) {
+      markersRef.current[id].remove();
+      delete markersRef.current[id];
+    }
+    
+    // 2. 削除対象のID「以外」のデータを残した新しいリストを作ってStateを更新
+    const filteredRecords = records.filter(rec => rec.id !== id);
+    setRecords(filteredRecords);
+    
+    // もし編集中のデータを消された場合は、編集モードを安全にキャンセル
+    if (editId === id) {
+      cancelEdit();
+    }
+  };
+
   // 🗺️ 下部のカードをクリックしたときに、そのピンの場所へ地図をジャンプさせる処理
   const handleCardClick = (record: TravelRecord) => {
     if (mapRef.current) {
@@ -388,9 +410,16 @@ function App() {
                   <span style={{ position: 'absolute', top: '12px', left: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#2563eb', color: '#ffffff', padding: '4px 8px', borderRadius: '4px',  }}>
                     {record.areaName}
                   </span>
-                  <button onClick={(e) => startEdit(e, record) } style={{ position: 'absolute', top: '12px', right: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#ffffff', color: '#374151', padding: '4px 10px', borderRadius: '4px', border: '1px solid #d1d5db', cursor: 'pointer', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
-                    編集
-                  </button>
+                  
+                  {/* 右上に「編集」と「削除」を横並びで配置 */}
+                  <div style={{ position: 'absolute', top: '12px', right: '12px', display: 'flex', gap: '6px' }}>
+                    <button onClick={(e) => startEdit(e, record) } style={{ fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#ffffff', color: '#374151', padding: '4px 10px', borderRadius: '4px', border: '1px solid #d1d5db', cursor: 'pointer', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
+                      編集
+                    </button>
+                    <button onClick={(e) => handleDelete(e, record.id)} style={{ fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#ef4444', color: '#ffffff', padding: '4px 10px', borderRadius: '4px', border: 'none', cursor: 'pointer', boxShadow: '0 2px 4px rgba(239,68,68,0.2)' }}>
+                      削除
+                    </button>
+                  </div>
                 </div>
                 {/* カードの下半分に文字情報を表示 */}
                 <div style={{ padding: '16px' }}>
