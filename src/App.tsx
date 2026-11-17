@@ -1,46 +1,45 @@
 import { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import { supabase } from './supabaseClient';
 
-// 💡 旅の記録1件分のデータの（型）を定義します
+// 💡 旅の記録1件分のデータの（型）を定義します(Supabaseのテーブル構造に合わせる)
 interface TravelRecord {
   id: string;
-  areaName: string,
-  placeName: string,
+  area_name: string,
+  place_name: string,
   recommendation: string,
-  image: string   // 写真データを保存する
+  image_url: string   // 写真データを保存する
   lat: number,    // 緯度
   lng: number,    // 経度
 }
 
-const INITIAL_DUMMY_DATA: TravelRecord[] = [
-  { id: '1', 
-    areaName: '東京都', 
-    placeName: '東京タワー', 
-    recommendation: '近くのクレープ屋さんが絶品！', 
-    // image: 'https://unsplash.com',
-    image: 'https://images.unsplash.com/photo-1777824199698-358ec0ccfbc3?w=500&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D',
-    lat: 35.6586, 
-    lng: 139.7454 
-  },
-  { id: '2', 
-    areaName: '東京都', 
-    placeName: '浅草寺', 
-    recommendation: '仲見世通りの出来立て人形焼がおいしい', 
-    // image: 'https://unsplash.com',
-    image: 'https://images.unsplash.com/photo-1763774978899-74480eee6ff9?w=500&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D',
-    lat: 35.7134032, 
-    lng: 139.7955265 
-  },
-];
+// const INITIAL_DUMMY_DATA: TravelRecord[] = [
+//   { id: '1', 
+//     area_name: '東京都', 
+//     place_name: '東京タワー', 
+//     recommendation: '近くのクレープ屋さんが絶品！', 
+//     // image: 'https://unsplash.com',
+//     image_url: 'https://images.unsplash.com/photo-1777824199698-358ec0ccfbc3?w=500&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D',
+//     lat: 35.6586, 
+//     lng: 139.7454 
+//   },
+//   { id: '2', 
+//     area_name: '東京都', 
+//     place_name: '浅草寺', 
+//     recommendation: '仲見世通りの出来立て人形焼がおいしい', 
+//     // image: 'https://unsplash.com',
+//     image_url: 'https://images.unsplash.com/photo-1763774978899-74480eee6ff9?w=500&auto=format&fit=crop&q=60&ixlib=rb-4.1.0&ixid=NHwxMjA3fDA%3D',
+//     lat: 35.7134032, 
+//     lng: 139.7955265 
+//   },
+// ];
 
 function App() {
   // 地図を入れるための空の「器（箱）」を予約
   const mapContainer = useRef<HTMLDivElement>(null);
-
   // 地図の「頭脳（オブジェクト）」を、関数の外や別の場所からも操作できるように保存する
   const mapRef = useRef<maplibregl.Map | null>(null);
-
   // 画面に立っているピン（マーカー）たちを管理するリスト
   const markersRef = useRef<{ [key: string]: maplibregl.Marker }>({});
 
@@ -48,28 +47,17 @@ function App() {
   const [areaName, setAreaName] = useState('')
   const [placeName, setPlaceName] = useState('');
   const [recommendation, setRecommendation] = useState('');
-  const [image, setImage] = useState('');
+  const [imageFile, setImageFile] = useState<File | null>(null);
   const [fileInputKey, setFileInputKey] = useState(0);    // ファイル選択欄をクリアにするためのカウンター
 
+  // 編集・読み込み状態の管理
   // 現在編集中のレコードIDを管理するState(nullの時は新規登録モード)
   const [editId, setEditId] = useState<string | null>(null); 
-
   // 起動時の初期フラグ
-  const [isLoaded, setIsLoaded] = useState(false);
+  const [isLoading, setIsLoading] = useState(false);
   
-  // 🗂️ 初期値としてローカルストレージからデータを取得する関数を渡します
-  const [records, setRecords] = useState<TravelRecord[]>(() => {
-    const savedData = localStorage.getItem('travel_records');
-    if (savedData) {
-      try {
-        return JSON.parse(savedData);
-      } catch(e) {
-        console.log('ローカルストレージのデータ解析に失敗しました。', e);
-        return INITIAL_DUMMY_DATA;
-      }
-    }
-    return INITIAL_DUMMY_DATA;
-  });
+  // 🗂️ 旅の記録リスト
+  const [records, setRecords] = useState<TravelRecord[]>([]);
 
   // 共通：地図にピンを１本立てる関数
   const addMarkerToMap = (map: maplibregl.Map, record: TravelRecord) => {
@@ -79,13 +67,13 @@ function App() {
     // ピンをクリックした時のポップアップの中に<img>タグを設定
     const popupHTML = `
       <div style="padding: 4px; max-width: 200px;">
-        <img src="${record.image}" style="width: 100%; height: 100px; object-fit: cover; border-radius: 4px; margin-bottom: 8px;" alt="${record.placeName}" />
-        <h4 style="margin: 0 0 4px 0; color: #111827;">✈️ [${record.areaName}] ${record.placeName}</h4>
+        <img src="${record.image_url}" style="width: 100%; height: 100px; object-fit: cover; border-radius: 4px; margin-bottom: 8px;" alt="${record.place_name}" />
+        <h4 style="margin: 0 0 4px 0; color: #111827;">✈️ [${record.area_name}] ${record.place_name}</h4>
         <p style="margin: 0; color: #4b5563; font-size: 12px;">${record.recommendation}</p>
       </div>
     `;
 
-    // 本物のピン（マーカー）を作成
+    // ピン（マーカー）を作成
     const marker = new maplibregl.Marker()
       .setLngLat([record.lng, record.lat])    // [経度、緯度]の順番
       .setPopup(new maplibregl.Popup({ offset: 25 }).setHTML(popupHTML))
@@ -95,24 +83,27 @@ function App() {
     markersRef.current[record.id] = marker;
   };
 
-  // データの変更を監視し、自動でローカルストレージへ保存する命令
-  useEffect(() => {
-    if (!isLoaded) {
-      setIsLoaded(true);
-      return;   // 最初の１回目は上書き保存をスキップして読み込みを優先する
+  // Supabaseから全データを取得する関数(Read)
+  const fetchRecords = async () => {
+    const { data, error } = await supabase
+      .from('travel_records')
+      .select('*')
+      .order('created_at', { ascending: true });
+      
+    if (error) {
+      console.log('データ取得エラー', error);
+      return;
     }
-    localStorage.setItem('travel_records', JSON.stringify(records));
 
-    if (mapRef.current) {
-      records.forEach(record => {
-        if (mapRef.current) {
-          addMarkerToMap(mapRef.current, record);
-        }
-      });
+    if (data) {
+      setRecords(data);
+      if (mapRef.current) {
+        data.forEach((record) => addMarkerToMap(mapRef.current!, record));
+      }
     }
-  }, [records]);
+  };
 
-  // 地図の初期描画用（最初の１回だけ実行）
+  // 地図の描画と初回データ読み込み
   useEffect(() => {
     if (!mapContainer.current) return;
 
@@ -153,14 +144,13 @@ function App() {
 
     // 初期データを地図の上にピン留めする
     map.on('load', ()=>{
-      records.forEach(record => addMarkerToMap(map, record));
+      fetchRecords();
     });
 
     // 画面サイズが変わった時に地図を自動でリサイズする命令
     const resizeObserver = new ResizeObserver(() => {
       map.resize();
     });
-
     if (mapContainer.current) {
       resizeObserver.observe(mapContainer.current);
     }
@@ -175,21 +165,39 @@ function App() {
   // 画像ファイルが選択された時に、ブラウザ用URLに変換する処理
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
-
-    const reader = new FileReader();
-    reader.onloadend = () => {
-      // 変換された画像URL（Base64形式）をStateに保存
-      setImage(reader.result as string);
-    };
-    reader.readAsDataURL(file);
+    if (file) {
+      setImageFile(file);
+    }
   };
 
-  // 💾 保存ボタンを押した時の処理（保存とNominatim APIとの通信）
+  // 画像をSupabase Storageにアップロードして公開URLを返す関数
+  const uploadImage = async (file: File): Promise<string> => {
+    const fileExt = file.name.split('.').pop();
+    const fileName = `${crypto.randomUUID()}.${fileExt}`;
+
+    const { error: uploadError } = await supabase.storage
+      .from('travel-images')
+      .upload(fileName, file);
+
+    if (uploadError) {
+      throw uploadError;
+    }
+
+    const { data } = supabase.storage
+      .from('travel-images')
+      .getPublicUrl(fileName);
+
+    return data.publicUrl;
+  };
+
+
+  // 💾 保存ボタンを押した時の処理（保存とNominatim APIとの通信）(Create / Update)
   const handleSave = async (e: React.SubmitEvent) => {
     e.preventDefault();
     // もし入力欄が空っぽなら処理を中止
     if(!areaName.trim() || !placeName.trim() || !recommendation.trim()) return;
+
+    setIsLoading(true);
 
     try {
       // 検索キーワードを作成（都道府県名 + 観光地名）
@@ -199,70 +207,73 @@ function App() {
       const response = await fetch(
         `https://nominatim.openstreetmap.org/search?q=${encodeURIComponent(searchKeyword)}&format=json&limit=1`
       );
-      const data = await response.json();
+      const geoData = await response.json();
 
       // もし指定された場所が見つからなかった場合
-      if (!data || data.length == 0) {
+      if (!geoData || geoData.length == 0) {
         alert('指定された場所の座標が見つかりませんでした。別の名前で試して下さい。');
+        setIsLoading(false);
         return;
       }
 
       // 見つかったデータから緯度と経度を数字として取得
-      const lat = parseFloat(data[0].lat);  // 緯度(latitude)
-      const lng = parseFloat(data[0].lon);  // 経度(longitude)
+      const lat = parseFloat(geoData[0].lat);  // 緯度(latitude)
+      const lng = parseFloat(geoData[0].lon);  // 経度(longitude)
+
+      let uploadedImageUrl = '/no_image_logo.png';
+      if (imageFile) {
+        uploadedImageUrl = await uploadImage(imageFile);
+      };
 
       // 【編集モードの時：Updateの処理】
       if (editId) {
-        // 既存のデータをマップ関数で探し、該当のIDだけ書き換えた新しい配列を作る
-        const updatedRecords = records.map(rec => {
-          if (rec.id === editId) {
-            // 地図上の古いピンの吹き出しの中身などを反映し直すため、一旦古いピンを削除
-            markersRef.current[editId]?.remove();
-            delete markersRef.current[editId];
+        const targetRecord = records.find((r) => r.id === editId);
+        const finalImageUrl = imageFile ? uploadedImageUrl : (targetRecord?.image_url || uploadedImageUrl);
+        
+        const { error } = await supabase
+          .from('travel_records')
+          .update({
+            area_name: areaName,
+            place_name: placeName,
+            recommendation: recommendation,
+            image_url: finalImageUrl,
+            lat: lat,
+            lng: lng,           
+          })
+          .eq('id', editId);
+        
+        if (error) throw error;
 
-            return {
-              ...rec,
-              areaName: areaName,
-              placeName: placeName,
-              recommendation: recommendation,
-              image: image || rec.image,      // 新しい画像がなければ元の画像をキープ
-              lat: lat,
-              lng: lng
-            };
-          }
-          return rec;
-        });
-
-        setRecords(updatedRecords);
+        // 古いピンを削除して再取得
+        markersRef.current[editId]?.remove();
+        delete markersRef.current[editId];
         setEditId(null);    // 編集が終わったのでモードを通常リセット
       } else {
         // 【新規登録モード: Createの処理】
+        const { error } = await supabase
+          .from('travel_records')
+          .insert([
+            {
+              area_name: areaName,
+              place_name: placeName,
+              recommendation: recommendation,
+              image_url: uploadedImageUrl,
+              lat: lat,
+              lng: lng,
+            },
+          ]);
 
-        // 写真が選択されていない場合は、仮のサンプル画像を代わりに設定
-        const finalImage = image || 'https://unsplash.com';
-
-        // 新しい旅の記録データを作成
-        const newRecord: TravelRecord = {
-          id: crypto.randomUUID(),
-          areaName: areaName,
-          placeName: placeName,
-          recommendation: recommendation,
-          image: finalImage,
-          lat: lat,
-          lng: lng,
-        }; 
-        // 今あるリスト(records)に新しいデータを追加する
-        setRecords([...records, newRecord]);
+        if (error) throw error;
       }
+
+      // 最新データを再取得して画面とピンを更新
+      await fetchRecords();
 
       // 地図に新しいピンを立てて、その場所へカメラをスムーズに移動させる
       if (mapRef.current) {
         // 編集後の最新データオブジェクトを取得(新規か更新かに関わらずカメラ移動用)
-        const targetLng = lng;
-        const targetLat = lat;
-
         mapRef.current.flyTo({
-          center: [targetLng, targetLat],
+          center: [lng, lat],
           zoom: 12,
           essential: true
         });
@@ -272,12 +283,13 @@ function App() {
       setAreaName('');
       setPlaceName('');
       setRecommendation('');
-      setImage('');
-      setFileInputKey(prev => prev + 1);
-
+      setImageFile(null);
+      setFileInputKey((prev) => prev + 1);
     } catch (error) {
-      console.error(error);
-      alert('場所の検索中に通信エラーが発生しました。');
+      console.error('保存エラー', error);
+      alert('データを保存中にエラーが発生しました。');
+    } finally {
+      setIsLoading(false);
     }
   };
 
@@ -285,10 +297,11 @@ function App() {
   const startEdit = (e: React.MouseEvent, record: TravelRecord) => {
     e.stopPropagation();    // カード全体のクリックイベント（地図移動）が発動するのを防ぐ
     setEditId(record.id);
-    setAreaName(record.areaName);
-    setPlaceName(record.placeName);
+    setAreaName(record.area_name);
+    setPlaceName(record.place_name);
     setRecommendation(record.recommendation);
-    setImage('');     // 画像はフォーム上では一旦空欄（変更したい時だけ上書き）にする
+    setImageFile(null);     // 画像はフォーム上では一旦空欄（変更したい時だけ上書き）にする
+    setFileInputKey((prev) => prev + 1);
     window.scrollTo({ top: 0, behavior: 'smooth' });      // 画面の一番上（フォームがある場所）へスムーズにスクロールさせる
   };
 
@@ -298,28 +311,40 @@ function App() {
     setAreaName('');
     setPlaceName('');
     setRecommendation('');
-    setImage('');
+    setImageFile(null);
+    setFileInputKey((prev) => prev + 1);
   };
 
   // カードの「削除」ボタンが押された時の処理
-  const handleDelete = (e: React.MouseEvent, id: string) => {
+  const handleDelete = async (e: React.MouseEvent, id: string) => {
     e.stopPropagation();
-
     if (!window.confirm('この旅の記録を削除してもいいですか？')) return;
 
-    // 1. 地図から本物のピンを消去して、管理リストからも消去
-    if (markersRef.current[id]) {
-      markersRef.current[id].remove();
-      delete markersRef.current[id];
-    }
+    try {
+      const { error } = await supabase
+        .from('travel_records')
+        .delete()
+        .eq('id', id);
     
-    // 2. 削除対象のID「以外」のデータを残した新しいリストを作ってStateを更新
-    const filteredRecords = records.filter(rec => rec.id !== id);
-    setRecords(filteredRecords);
-    
-    // もし編集中のデータを消された場合は、編集モードを安全にキャンセル
-    if (editId === id) {
-      cancelEdit();
+      if (error) throw error;
+
+      // 1. 地図から本物のピンを消去して、管理リストからも消去
+      if (markersRef.current[id]) {
+        markersRef.current[id].remove();
+        delete markersRef.current[id];
+      }
+
+      // 2. 削除対象のID「以外」のデータを残した新しいリストを作ってStateを更新
+      const filteredRecords = records.filter(rec => rec.id !== id);
+      setRecords(filteredRecords);
+
+      // もし編集中のデータを消された場合は、編集モードを安全にキャンセル
+      if (editId === id) {
+        cancelEdit();
+      }
+    } catch (error) {
+      console.error('削除エラー:', error);
+      alert('削除中にエラーが発生しました。');
     }
   };
 
@@ -340,7 +365,7 @@ function App() {
     // 画面全体を縦並び（フレックスボックス）のコンテナにします
     <div style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh', margin: 0, padding: 0, boxSizing: 'border-box', position: 'fixed',top: 0, left: 0, overflowY: 'auto', backgroundColor: '#f3f4f6' }}>
       
-      {/* 🗺️ 地図エリア：画面上部に高さをしっかり固定（例: 400px）して配置 */}
+      {/* 🗺️ 地図エリア */}
       <div style={{ width: '100%', height: '550px', position: 'relative', flexShrink: 0, boxShadow:'0 2px 8px rgba(0,0,0,0.15)' }}>
         <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
       </div>
@@ -384,12 +409,12 @@ function App() {
             {/* 編集モード中のみ、キャンセルボタンを横に並べて表示する */}
             <div style={{ display: 'flex', gap: '12px', alignSelf: 'flex-end' }}>
               {editId && (
-                <button type='button' onClick={cancelEdit} style={{ backgroundColor: '#9ca3af', color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer' }}>
+                <button type='button' onClick={cancelEdit} disabled={isLoading} style={{ backgroundColor: '#9ca3af', color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer' }}>
                   キャンセル
                 </button>
               )}
-              <button type="submit" style={{ backgroundColor: editId ? '#10b981' : '#2563eb', color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer' }}>
-                {editId ? '📝 変更を更新する' : '旅の記録を保存'}
+              <button type="submit" disabled={isLoading} style={{ backgroundColor: isLoading ? '#93c5fd' : (editId ? '#10b981' : '#2563eb'), color: '#ffffff', padding: '10px 24px', borderRadius: '6px', border: 'none', fontSize: '1rem', fontWeight: '600', cursor: 'pointer' }}>
+                {isLoading ? '通信中…' : (editId ? '📝 変更を更新する' : '旅の記録を保存')}
               </button>
             </div>
           </form>
@@ -400,15 +425,18 @@ function App() {
           <h3 style={{ margin: '0 0 16px 0', color: '#1f2937', fontSize: '1.25rem' }}>
             🗺️ あなたの旅の思い出
           </h3>
-          {/* グリッドレイアウトでカードを横並びに配置（画面幅に合わせて自動調整） */}
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '20px' }}>
-            {records.map((record) => (
+          {records.length === 0 ? (
+            <p style={{ color: '#6b7280', textAlign: 'center', padding: '20px 0' }}>まだ記録がありません。上のフォームから最初の旅先を追加してみましょう！</p>
+          ) : 
+            // {/* グリッドレイアウトでカードを横並びに配置（画面幅に合わせて自動調整） */}
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '20px' }}>
+              {records.map((record) => (
               <div key={record.id} onClick={() => handleCardClick(record)} style={{ backgroundColor: '#f9fafb', borderRadius: '12px', border: '1px solid #e5e7eb', transition: 'transform 0.2s', cursor: 'pointer', overflow: 'hidden', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
                 {/* カードの上半分に写真を表示 */}
                 <div style={{ width: '100%', height: '160px', overflow: 'hidden', position: 'relative' }}>
-                  <img src={record.image} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt={record.placeName} />
+                  <img src={record.image_url} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt={record.place_name} />
                   <span style={{ position: 'absolute', top: '12px', left: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#2563eb', color: '#ffffff', padding: '4px 8px', borderRadius: '4px',  }}>
-                    {record.areaName}
+                    {record.area_name}
                   </span>
                   
                   {/* 右上に「編集」と「削除」を横並びで配置 */}
@@ -424,7 +452,7 @@ function App() {
                 {/* カードの下半分に文字情報を表示 */}
                 <div style={{ padding: '16px' }}>
                   <h4 style={{ margin: '0 0 8px 0', color: '#111827', fontSize: '1.125rem' }}>
-                    📍 {record.placeName}   {/*📍 ✈️ 🧳 🌐 📌 🗺️ 🗼 📷 🎨 ✨*/}
+                    📍 {record.place_name}   {/*📍 ✈️ 🧳 🌐 📌 🗺️ 🗼 📷 🎨 ✨*/}
                   </h4>
                   <p style={{ margin: 0, color: '#4b5563', fontSize: '0.9rem', lineHeight: '1.5' }}>
                     {record.recommendation}
@@ -432,7 +460,8 @@ function App() {
                 </div>
               </div>
             ))}
-          </div>
+            </div>
+          }
         </div>
 
       </div>
