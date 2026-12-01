@@ -1,11 +1,14 @@
 import { useEffect, useRef, useState } from 'react';
 import * as maplibregl from 'maplibre-gl';
 import 'maplibre-gl/dist/maplibre-gl.css';
+import type { Session } from '@supabase/supabase-js';
 import { supabase } from './supabaseClient';
+import { Auth } from './Auth';
 
 // 💡 旅の記録1件分のデータの（型）を定義します(Supabaseのテーブル構造に合わせる)
 interface TravelRecord {
   id: string;
+  user_id?: string;
   area_name: string,
   place_name: string,
   recommendation: string,
@@ -36,6 +39,9 @@ interface TravelRecord {
 // ];
 
 function App() {
+  // ログイン状態(セッション)を管理するState
+  const [session, setSession] = useState<Session | null>(null);
+  
   // 地図を入れるための空の「器（箱）」を予約
   const mapContainer = useRef<HTMLDivElement>(null);
   // 地図の「頭脳（オブジェクト）」を、関数の外や別の場所からも操作できるように保存する
@@ -59,7 +65,22 @@ function App() {
   // 🗂️ 旅の記録リスト
   const [records, setRecords] = useState<TravelRecord[]>([]);
 
-  // 共通：地図にピンを１本立てる関数
+  // ログイン状態の変化を監視する処理
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data: { session } }) => {
+      setSession(session);
+    });
+
+    const { 
+      data: { subscription }, 
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      setSession(session);
+    });
+
+    return () => subscription.unsubscribe();
+  },[]);
+
+  // 共通関数：地図にピンを１本立てる
   const addMarkerToMap = (map: maplibregl.Map, record: TravelRecord) => {
     // 既に同じIDのピンがあれば重ねて作らないようにスキップ
     if (markersRef.current[record.id]) return;
@@ -103,64 +124,75 @@ function App() {
     }
   };
 
-  // 地図の描画と初回データ読み込み
+  // ログイン状態 (session)が有効になった時だけ地図を描写する 
   useEffect(() => {
-    if (!mapContainer.current) return;
+    if (!session || !mapContainer.current) return;
 
-    const map = new maplibregl.Map({
-      container: mapContainer.current,
-      style: {
-        version: 8,
-        sources: {
-          gsi: {
-            type: 'raster',
-            tiles: ['https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png'],        // 標準
-            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/blank/{z}/{x}/{y}.png'],   // 白地図
-            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'],    // 淡色地図　標準モデルより表示が簡素化されている
-            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'], //写真 文字の無い最新の衛星画像（拡張子がこれだけ.jpgなので注意）
-            // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/relief/{z}/{x}/{y}.png'],    // 色別標高図（高低差で色分けされた地図）
-            tileSize: 256,
-            attribution: '地理院タイル',
+    const timer = setTimeout(() => {
+      if (!mapContainer.current) return;
+
+      const map = new maplibregl.Map({
+        container: mapContainer.current,
+        style: {
+          version: 8,
+          sources: {
+            gsi: {
+              type: 'raster',
+              tiles: ['https://cyberjapandata.gsi.go.jp/xyz/std/{z}/{x}/{y}.png'],        // 標準
+              // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/blank/{z}/{x}/{y}.png'],   // 白地図
+              // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png'],    // 淡色地図　標準モデルより表示が簡素化されている
+              // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/seamlessphoto/{z}/{x}/{y}.jpg'], //写真 文字の無い最新の衛星画像（拡張子がこれだけ.jpgなので注意）
+              // tiles: ['https://cyberjapandata.gsi.go.jp/xyz/relief/{z}/{x}/{y}.png'],    // 色別標高図（高低差で色分けされた地図）
+              tileSize: 256,
+              attribution: '地理院タイル',
+            },
           },
+          layers: [
+            {
+              id: 'gsi-layer',
+              type: 'raster',
+              source: 'gsi',
+              minzoom: 0,
+              maxzoom: 18,
+            },
+          ],
         },
-        layers: [
-          {
-            id: 'gsi-layer',
-            type: 'raster',
-            source: 'gsi',
-            minzoom: 0,
-            maxzoom: 18,
-          },
-        ],
-      },
-      center: [137.0, 36.5],    // デフォルト[137.0, 38.0] 立体的にする[136.5, 37.5]
-      zoom: 5,                  // デフォルト5 立体的にする4.8
-      pitch: 50,                // デフォルトは無し 地図を50度斜めに傾ける（3D効果）
-      // bearing: -25,             // デフォルトは無し 日本列島が斜め横を向くように-25度回転させる
-    });
+        center: [137.0, 36.5],    // デフォルト[137.0, 38.0] 立体的にする[136.5, 37.5]
+        zoom: 5,                  // デフォルト5 立体的にする4.8
+        pitch: 50,                // デフォルトは無し 地図を50度斜めに傾ける（3D効果）
+        // bearing: -25,             // デフォルトは無し 日本列島が斜め横を向くように-25度回転させる  
+      });
+      
+      // 地図の頭脳を保存
+      mapRef.current = map;
 
-    // 地図の頭脳を保存
-    mapRef.current = map;
+      // 初期データを地図の上にピン留めする
+      map.on('load', ()=>{
+        map.resize();
+        fetchRecords();
+      });
 
-    // 初期データを地図の上にピン留めする
-    map.on('load', ()=>{
-      fetchRecords();
-    });
-
-    // 画面サイズが変わった時に地図を自動でリサイズする命令
-    const resizeObserver = new ResizeObserver(() => {
-      map.resize();
-    });
-    if (mapContainer.current) {
-      resizeObserver.observe(mapContainer.current);
-    }
+      // 画面サイズが変わった時に地図を自動でリサイズする命令
+      const resizeObserver = new ResizeObserver(() => {
+        if(mapRef.current) {
+          mapRef.current.resize();
+        }
+      });
+      if (mapContainer.current) {
+        resizeObserver.observe(mapContainer.current);
+      }
+    }, 100);
 
     // クリーンアップ関数
     return () => {
-      resizeObserver.disconnect();
-      map.remove();
+      clearTimeout(timer);
+      if (mapRef.current) {
+        mapRef.current.remove();
+        mapRef.current = null;
+      }
+      markersRef.current = {};
     };
-  }, []);
+  }, [session]);
 
   // 画像ファイルが選択された時に、ブラウザ用URLに変換する処理
   const handleImageChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -195,7 +227,7 @@ function App() {
   const handleSave = async (e: React.SubmitEvent) => {
     e.preventDefault();
     // もし入力欄が空っぽなら処理を中止
-    if(!areaName.trim() || !placeName.trim() || !recommendation.trim()) return;
+    if(!areaName.trim() || !placeName.trim() || !recommendation.trim() || isLoading || !session) return;
 
     setIsLoading(true);
 
@@ -249,11 +281,12 @@ function App() {
         delete markersRef.current[editId];
         setEditId(null);    // 編集が終わったのでモードを通常リセット
       } else {
-        // 【新規登録モード: Createの処理】
+        // 【新規登録モード: Createの処理】新規作成時にログイン中のユーザーID（user_id）を一緒に保存する
         const { error } = await supabase
           .from('travel_records')
           .insert([
             {
+              user_id: session.user.id,
               area_name: areaName,
               place_name: placeName,
               recommendation: recommendation,
@@ -361,10 +394,31 @@ function App() {
     }
   };
 
+  // ログアウト処理
+  const handleLogout = async () => {
+    await supabase.auth.signOut();
+  };
+
+  // 未ログイン時はログイン・新規登録画面（Auth）を表示する
+  if (!session) {
+    return <Auth />
+  }
+
   return (
     // 画面全体を縦並び（フレックスボックス）のコンテナにします
     <div style={{ display: 'flex', flexDirection: 'column', width: '100vw', height: '100vh', margin: 0, padding: 0, boxSizing: 'border-box', position: 'fixed',top: 0, left: 0, overflowY: 'auto', backgroundColor: '#f3f4f6' }}>
       
+      {/* ヘッダーバー（ログインユーザー表示＆ログアウトボタン） */}
+      <header style={{ backgroundColor: '#1f2937', color: '#ffffff', padding: '12px 24px', display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexShrink: 0 }}>
+        <span style={{ fontWeight: '700', fontSize: '1.1rem' }}>✈️ 旅の記録ポートフォリオ</span>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '16px' }}>
+          <span style={{ fontSize: '0.85rem', color: '#d1d5db' }}>{session.user.email}</span>
+          <button onClick={handleLogout} style={{ backgroundColor: '#4b5563', color: '#ffffff', border: 'none', padding: '6px 14px', borderRadius: '6px', fontSize: '0.85rem', cursor: 'pointer' }}>
+            ログアウト
+          </button>
+        </div>
+      </header>
+
       {/* 🗺️ 地図エリア */}
       <div style={{ width: '100%', height: '550px', position: 'relative', flexShrink: 0, boxShadow:'0 2px 8px rgba(0,0,0,0.15)' }}>
         <div ref={mapContainer} style={{ width: '100%', height: '100%' }} />
@@ -423,47 +477,115 @@ function App() {
         {/* 🗺️ 旅の記録リスト（写真付きカード一覧表示） */}
         <div style={{ backgroundColor: '#ffffff', padding: '24px', borderRadius: '12px', boxShadow: '0 1px 3px rgba(0,0,0,0.05)', border: '1px solid #e5e7eb' }}>
           <h3 style={{ margin: '0 0 16px 0', color: '#1f2937', fontSize: '1.25rem' }}>
-            🗺️ あなたの旅の思い出
+            🗺️ みんなの旅の思い出
           </h3>
           {records.length === 0 ? (
             <p style={{ color: '#6b7280', textAlign: 'center', padding: '20px 0' }}>まだ記録がありません。上のフォームから最初の旅先を追加してみましょう！</p>
-          ) : 
-            // {/* グリッドレイアウトでカードを横並びに配置（画面幅に合わせて自動調整） */}
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '20px' }}>
-              {records.map((record) => (
-              <div key={record.id} onClick={() => handleCardClick(record)} style={{ backgroundColor: '#f9fafb', borderRadius: '12px', border: '1px solid #e5e7eb', transition: 'transform 0.2s', cursor: 'pointer', overflow: 'hidden', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
-                {/* カードの上半分に写真を表示 */}
-                <div style={{ width: '100%', height: '160px', overflow: 'hidden', position: 'relative' }}>
-                  <img src={record.image_url} style={{ width: '100%', height: '100%', objectFit: 'cover' }} alt={record.place_name} />
-                  <span style={{ position: 'absolute', top: '12px', left: '12px', fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#2563eb', color: '#ffffff', padding: '4px 8px', borderRadius: '4px',  }}>
-                    {record.area_name}
-                  </span>
-                  
-                  {/* 右上に「編集」と「削除」を横並びで配置 */}
-                  <div style={{ position: 'absolute', top: '12px', right: '12px', display: 'flex', gap: '6px' }}>
-                    <button onClick={(e) => startEdit(e, record) } style={{ fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#ffffff', color: '#374151', padding: '4px 10px', borderRadius: '4px', border: '1px solid #d1d5db', cursor: 'pointer', boxShadow: '0 2px 4px rgba(0,0,0,0.1)' }}>
-                      編集
-                    </button>
-                    <button onClick={(e) => handleDelete(e, record.id)} style={{ fontSize: '0.75rem', fontWeight: '700', backgroundColor: '#ef4444', color: '#ffffff', padding: '4px 10px', borderRadius: '4px', border: 'none', cursor: 'pointer', boxShadow: '0 2px 4px rgba(239,68,68,0.2)' }}>
-                      削除
-                    </button>
-                  </div>
-                </div>
-                {/* カードの下半分に文字情報を表示 */}
-                <div style={{ padding: '16px' }}>
-                  <h4 style={{ margin: '0 0 8px 0', color: '#111827', fontSize: '1.125rem' }}>
-                    📍 {record.place_name}   {/*📍 ✈️ 🧳 🌐 📌 🗺️ 🗼 📷 🎨 ✨*/}
-                  </h4>
-                  <p style={{ margin: 0, color: '#4b5563', fontSize: '0.9rem', lineHeight: '1.5' }}>
-                    {record.recommendation}
-                  </p>
-                </div>
-              </div>
-            ))}
-            </div>
-          }
-        </div>
+          ) : (
+              // {/* グリッドレイアウトでカードを横並びに配置（画面幅に合わせて自動調整） */}
+              <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(280px, 1fr))', gap: '20px' }}>
+              {records.map((record) => {
+                // 自分の投稿かどうかを判定
+                const isMyPost = record.user_id === session.user.id;
 
+                return (
+                  <div
+                    key={record.id}
+                    onClick={() => handleCardClick(record)}
+                    style={{
+                      backgroundColor: '#f9fafb',
+                      borderRadius: '12px',
+                      border: '1px solid #e5e7eb',
+                      transition: 'transform 0.2s',
+                      cursor: 'pointer',
+                      overflow: 'hidden',
+                      boxShadow: '0 2px 4px rgba(0,0,0,0.02)',
+                    }}
+                  >
+                    {/* カードの上半分に写真を表示 */}
+                    <div style={{ width: '100%', height: '160px', overflow: 'hidden', position: 'relative',}} >
+                      <img
+                        src={record.image_url}
+                        style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                        alt={record.place_name}
+                      />
+                      <span
+                        style={{
+                          position: 'absolute',
+                          top: '12px',
+                          left: '12px',
+                          fontSize: '0.75rem',
+                          fontWeight: '700',
+                          backgroundColor: '#2563eb',
+                          color: '#ffffff',
+                          padding: '4px 8px',
+                          borderRadius: '4px',
+                        }}
+                      >
+                        {record.area_name}
+                      </span>
+
+                      {/* 自分の投稿の時だけ「編集」「削除」ボタンを表示する */}
+                      {isMyPost && (
+                        <div
+                          style={{
+                            position: 'absolute',
+                            top: '12px',
+                            right: '12px',
+                            display: 'flex',
+                            gap: '6px',
+                          }}
+                        >
+                          <button
+                            onClick={(e) => startEdit(e, record)}
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: '700',
+                              backgroundColor: '#ffffff',
+                              color: '#374151',
+                              padding: '4px 10px',
+                              borderRadius: '4px',
+                              border: '1px solid #d1d5db',
+                              cursor: 'pointer',
+                              boxShadow: '0 2px 4px rgba(0,0,0,0.1)',
+                            }}
+                          >
+                            編集
+                          </button>
+                          <button
+                            onClick={(e) => handleDelete(e, record.id)}
+                            style={{
+                              fontSize: '0.75rem',
+                              fontWeight: '700',
+                              backgroundColor: '#ef4444',
+                              color: '#ffffff',
+                              padding: '4px 10px',
+                              borderRadius: '4px',
+                              border: 'none',
+                              cursor: 'pointer',
+                              boxShadow: '0 2px 4px rgba(239,68,68,0.2)',
+                            }}
+                          >
+                            削除
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                    {/* カードの下半分に文字情報を表示する */}
+                    <div style={{ padding: '16px' }}>
+                      <h4 style={{ margin: '0 0 8px 0', color: '#111827', fontSize: '1.125rem' }}>
+                        ✈️ {record.place_name}
+                      </h4>
+                      <p style={{ margin: 0, color: '#4b5563',　fontSize: '0.9rem', lineHeight: '1.5',}} >
+                        {record.recommendation}
+                      </p>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );
